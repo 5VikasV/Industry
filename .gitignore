@@ -1,0 +1,12 @@
+node_modules/
+.venv/
+dist/
+data/
+.env
+firmware/include/config.h
+firmware/.pio/
+firmware/.pio-core/
+firmware/.venv/
+test-results/
+playwright-report/
+*.log
