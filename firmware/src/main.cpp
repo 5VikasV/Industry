@@ -10,12 +10,16 @@
 #include <math.h>
 #include <time.h>
 
-// Resolve this project's optional file explicitly; libraries also ship generic
-// config.h headers that must never suppress our example configuration.
-#if __has_include("../include/config.h")
-#include "../include/config.h"
+// Use a project-specific filename: generic config.h (even with a relative
+// prefix) can resolve through a dependency's include search directories.
+#if __has_include("fieldwork_config.h")
+#include "fieldwork_config.h"
 #else
 #include "../include/config.example.h"
+#endif
+
+#ifndef MACHINE_TOPIC
+#error "Project configuration missing: copy include/config.example.h to include/fieldwork_config.h"
 #endif
 
 namespace {

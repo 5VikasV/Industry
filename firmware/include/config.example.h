@@ -1,6 +1,6 @@
 #pragma once
 
-// Copy to config.h, then change these values. config.h stays out of Git.
+// Copy to fieldwork_config.h, then change these values. That private file stays out of Git.
 #define WIFI_SSID "YOUR_2_4_GHZ_WIFI"
 #define WIFI_PASSWORD "YOUR_WIFI_PASSWORD"
 // Use the laptop's LAN IPv4 address, NOT localhost or 127.0.0.1.

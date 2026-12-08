@@ -1,3 +1,6 @@
 .pio/
 include/config.h
+include/fieldwork_config.h
 
+
+include/fieldwork_config.h

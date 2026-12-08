@@ -42,7 +42,7 @@ Open **http://localhost:3001**. Stop the development server first to release por
 
 1. Obtain both sketches used in the UNO/ESP video, identify the sensors/pins and relay wiring, and reconcile their protocol with [the repository protocol](docs/protocol.md). Uploading the single-NodeMCU reference firmware onto an unidentified UNO/ESP circuit is not a valid substitute.
 2. If building the documented **single NodeMCU** variant, follow [the wiring/calibration guide](docs/hardware.md). Motor and relay use an independent 5V supply; NodeMCU uses USB. Confirm the A0 voltage divider for the actual board and verify relay OFF on boot/reset.
-3. Copy `firmware/include/config.example.h` to `firmware/include/config.h`; set 2.4GHz Wi-Fi credentials, laptop LAN IP and MQTT credentials. Credentials stay untracked. The documented relay uses D5 through an NPN interface; HIGH energizes the active-low module.
+3. Copy `firmware/include/config.example.h` to `firmware/include/fieldwork_config.h`; set 2.4GHz Wi-Fi credentials, laptop LAN IP and MQTT credentials. Credentials stay untracked. The documented relay uses D5 through an NPN interface; HIGH energizes the active-low module.
 4. Build the reference firmware with PlatformIO:
 
    ```bash

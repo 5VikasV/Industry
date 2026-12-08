@@ -10,3 +10,4 @@ firmware/.venv/
 test-results/
 playwright-report/
 *.log
+firmware/include/fieldwork_config.h
