@@ -77,3 +77,21 @@ test('source changes clear demo data rather than relabel it as cloud records', a
   await expect(page.locator('.event-list')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Start motor' })).toBeDisabled();
 });
+
+test('twenty-second cloud samples form visible plots without pretending to be a one-Hz stream', async ({ page }) => {
+  const history = [60, 40, 20].map((seconds, index) => ({ timestamp: new Date(Date.now() - seconds * 1000).toISOString(),
+    current: .4 + index * .02, vibration: .07 + index * .01, motor: 'running', fault: null }));
+  await page.route('**/api/cloud?*', route => route.fulfill({ json: {
+    configured: true, channelId: '123', channelUrl: 'https://thingspeak.mathworks.com/channels/123', status: 'available', error: null,
+    latest: history[2], history, events: [], thresholds: { current: 1.2, vibration: .35 }, uptime: 120, sequence: 90,
+    sourceVerified: true, lastEntryId: 3, fetchedAt: new Date().toISOString(),
+  } }));
+  await page.goto('/?source=cloud');
+  await expect(page.getByText('Hardware source declared by the MQTT bridge', { exact: true })).toBeVisible();
+  await expect(page.getByText('1 Hz stream', { exact: true })).toHaveCount(0);
+  await expect(page.locator('.recharts-area-curve')).toHaveCount(2);
+  for (const path of await page.locator('.recharts-area-curve').all()) {
+    expect(((await path.getAttribute('d')) || '').match(/M/g)?.length).toBe(1);
+  }
+  await expect(page.getByRole('button', { name: 'Start motor' })).toBeDisabled();
+});

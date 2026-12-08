@@ -46,11 +46,15 @@ export function useMachine() {
   const refresh = useCallback(async () => {
     if (source !== 'local') return;
     const requestGeneration = generation.current;
-    const [nextState, nextEvents] = await Promise.all([
-      request<MachineState>('/api/state'), request<MachineEvent[]>('/api/events?limit=200'),
-    ]);
-    if (sourceRef.current !== 'local' || requestGeneration !== generation.current) return;
-    setState(nextState); setEvents(nextEvents); setError(null);
+    try {
+      const [nextState, nextEvents] = await Promise.all([
+        request<MachineState>('/api/state'), request<MachineEvent[]>('/api/events?limit=200'),
+      ]);
+      if (sourceRef.current !== 'local' || requestGeneration !== generation.current) return;
+      setState(nextState); setEvents(nextEvents); setError(null);
+    } catch (cause) {
+      if (sourceRef.current === 'local' && requestGeneration === generation.current) throw cause;
+    }
   }, [source]);
 
   useEffect(() => {
@@ -206,7 +210,7 @@ export function useMachine() {
       const href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
       const anchor = document.createElement('a'); anchor.href = href; anchor.download = `machine-01-${source}-${range}.csv`; anchor.click();
       setTimeout(() => URL.revokeObjectURL(href), 1000);
-    } catch (cause) { setError((cause as Error).message); }
+    } catch (cause) { if (exportGeneration === generation.current) setError((cause as Error).message); }
   }
   return { source, setSource, cloudView, exportData, state, events, history, range, setRange, socketConnected, error, setError, command, sendCommand, simulate };
 }

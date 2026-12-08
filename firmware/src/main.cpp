@@ -10,10 +10,12 @@
 #include <math.h>
 #include <time.h>
 
-#if __has_include("config.h")
-#include "config.h"
+// Resolve this project's optional file explicitly; libraries also ship generic
+// config.h headers that must never suppress our example configuration.
+#if __has_include("../include/config.h")
+#include "../include/config.h"
 #else
-#include "config.example.h"
+#include "../include/config.example.h"
 #endif
 
 namespace {

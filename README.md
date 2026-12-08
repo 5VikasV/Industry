@@ -92,7 +92,7 @@ THINGSPEAK_READ_KEY=your_private_channel_read_key
 
 A public channel needs no read key. The hosted reader never needs the Write API Key. Never prefix secret keys with `VITE_` because that exposes them in the browser bundle.
 
-Verify real delivery by comparing local `cloud_upload` entry IDs with the actual ThingSpeak records. `npm run check:cloud` reads the configured channel without uploading invented test values. Current source metadata is uploader-declared provenance, not cryptographic proof of sensor origin. Old samples keep their real date and are marked historical; unknown values stay unknown.
+Verify real delivery by comparing local `cloud_upload` entry IDs with the actual ThingSpeak records. `npm run check:cloud` reads the configured channel without uploading invented test values; add `THINGSPEAK_READ_KEY` to the local `.env` too if checking a private channel. Current source metadata is uploader-declared provenance, not cryptographic proof of sensor origin. Old samples keep their real date and are marked historical; unknown values stay unknown.
 
 ThingSpeak allows free noncommercial use with at least 15 seconds between updates; this project uses 20 seconds. [Official limits](https://www.mathworks.com/help/thingspeak/channel-control.html).
 
