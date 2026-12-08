@@ -8,6 +8,7 @@ const cachedChromium = [1248, 1243, 1234]
   .find(path => existsSync(path));
 export default defineConfig({
   testDir: './tests/browser',
+  testIgnore: 'hosted.spec.ts',
   timeout: 30000,
   expect: { timeout: 8000 },
   workers: 1,

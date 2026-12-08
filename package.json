@@ -14,7 +14,11 @@
     "start": "node server/index.js",
     "test": "node --test tests/backend*.test.js",
     "test:browser": "playwright test",
-    "firmware:build": "pio run -d firmware"
+    "firmware:build": "node scripts/firmware-build.mjs",
+    "preview:hosted": "node scripts/hosted-preview.mjs",
+    "test:hosted": "playwright test --config=playwright.hosted.config.ts",
+    "check:cloud": "node scripts/check-cloud.mjs",
+    "check:deployment": "node scripts/check-deployment.mjs"
   },
   "dependencies": {
     "@fontsource/dm-sans": "^5.3.0",

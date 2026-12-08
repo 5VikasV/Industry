@@ -50,6 +50,16 @@ export class Store {
       .run(`${this.mode}:thresholds`, JSON.stringify(value));
   }
 
+  setting(key, fallback = null) {
+    const row = this.db.prepare('SELECT value FROM settings WHERE key=?').get(`${this.mode}:${key}`);
+    try { return row ? JSON.parse(row.value) : fallback; } catch { return fallback; }
+  }
+
+  setSetting(key, value) {
+    this.db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)')
+      .run(`${this.mode}:${key}`, JSON.stringify(value));
+  }
+
   reading(telemetry, timestamp = new Date().toISOString()) {
     const { current, vibration, motor, fault } = telemetry;
     this.db.prepare('INSERT INTO readings(mode,timestamp,current,vibration,motor,fault) VALUES (?,?,?,?,?,?)')

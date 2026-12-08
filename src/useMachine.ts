@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Command, MachineEvent, MachineState, Reading, Thresholds } from './types';
+import type { CloudView, Command, DashboardSource, MachineEvent, MachineState, Reading, Thresholds } from './types';
+import { BrowserDemo } from './browserDemo';
 
 export async function request<T>(url: string, body?: unknown): Promise<T> {
   const response = await fetch(url, body === undefined ? undefined : {
@@ -13,6 +14,16 @@ export async function request<T>(url: string, body?: unknown): Promise<T> {
 }
 
 export function useMachine() {
+  const [source, updateSource] = useState<DashboardSource>(() => {
+    const requested = new URLSearchParams(location.search).get('source');
+    if (requested === 'local' || requested === 'cloud' || requested === 'demo') return requested;
+    return ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ? 'local' : 'cloud';
+  });
+  const [cloudView, setCloudView] = useState<CloudView | null>(null);
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
+  const generation = useRef(0);
+  const demo = useRef<BrowserDemo | null>(null);
   const [state, setState] = useState<MachineState | null>(null);
   const [events, setEvents] = useState<MachineEvent[]>([]);
   const [history, setHistory] = useState<Reading[]>([]);
@@ -23,14 +34,27 @@ export function useMachine() {
   const latestCommand = useRef<string | null>(null);
   const rangeRef = useRef(range);
   rangeRef.current = range;
+  const setSource = useCallback((next: DashboardSource) => {
+    if (next === sourceRef.current) return;
+    sourceRef.current = next; generation.current += 1;
+    // Clear in the same update as the source label, before another frame/export.
+    setState(null); setHistory([]); setEvents([]); setError(null); setCommand(null);
+    setCloudView(null); setSocketConnected(false); demo.current = null;
+    latestCommand.current = null;
+    updateSource(next);
+  }, []);
   const refresh = useCallback(async () => {
+    if (source !== 'local') return;
+    const requestGeneration = generation.current;
     const [nextState, nextEvents] = await Promise.all([
       request<MachineState>('/api/state'), request<MachineEvent[]>('/api/events?limit=200'),
     ]);
+    if (sourceRef.current !== 'local' || requestGeneration !== generation.current) return;
     setState(nextState); setEvents(nextEvents); setError(null);
-  }, []);
+  }, [source]);
 
   useEffect(() => {
+    if (source !== 'local') return;
     let disposed = false;
     const controller = new AbortController();
     fetch(`/api/history?range=${range}`, { signal: controller.signal })
@@ -38,9 +62,10 @@ export function useMachine() {
       .then((data: Reading[]) => { if (!disposed) setHistory(data); })
       .catch(cause => { if (!disposed) setError(cause.message); });
     return () => { disposed = true; controller.abort(); };
-  }, [range]);
+  }, [range, source]);
 
   useEffect(() => {
+    if (source !== 'local') return;
     let disposed = false;
     let socket: WebSocket | undefined;
     let retry: ReturnType<typeof setTimeout>;
@@ -77,24 +102,37 @@ export function useMachine() {
     connect();
     const poll = setInterval(() => { refresh().catch(cause => setError(cause.message)); }, 10000);
     return () => { disposed = true; clearTimeout(retry); clearInterval(poll); socket?.close(); };
-  }, [refresh]);
+  }, [refresh, source]);
 
   const sendCommand = useCallback(async (action: string, values?: Thresholds) => {
     setError(null);
+    if (source === 'cloud') throw new Error('Cloud records are read-only. Use the local MQTT dashboard for physical motor controls.');
+    if (source === 'demo') {
+      try {
+        const result = demo.current!.command(action, values);
+        setState(demo.current!.state()); setHistory(demo.current!.readings.filter(inRange)); setEvents([...demo.current!.events]);
+        setCommand(result); return result;
+      } catch (cause) {
+        const message = (cause as Error).message; setError(message); setCommand({ id: '', status: 'rejected', error: message }); throw cause;
+      }
+    }
     latestCommand.current = null;
+    const commandGeneration = generation.current;
     setCommand({ id: '', status: 'pending' });
     try {
       const result = await request<Command>('/api/commands', { action, ...(values ? { values } : {}) });
+      if (commandGeneration !== generation.current) return result;
       latestCommand.current = result.id;
       // An acknowledgement can arrive over WebSocket before the HTTP response.
       setCommand(previous => previous?.id === result.id && previous.status !== 'pending' ? previous : result);
       return result;
     } catch (cause) {
+      if (commandGeneration !== generation.current) throw cause;
       const message = (cause as Error).message;
       setError(message); setCommand({ id: '', status: 'rejected', error: message });
       throw cause;
     }
-  }, []);
+  }, [source, range]);
   useEffect(() => {
     if (command?.status !== 'pending') return;
     const timer = setTimeout(() => {
@@ -106,8 +144,69 @@ export function useMachine() {
     return () => clearTimeout(timer);
   }, [command, refresh]);
   const simulate = useCallback(async (scenario: string) => {
+    if (source === 'demo') {
+      try { demo.current!.simulate(scenario); setState(demo.current!.state()); setHistory(demo.current!.readings.filter(inRange)); setEvents([...demo.current!.events]); }
+      catch (cause) { setError((cause as Error).message); }
+      return;
+    }
+    if (source !== 'local') return;
     try { await request('/api/simulator', { scenario }); await refresh(); }
     catch (cause) { setError((cause as Error).message); }
-  }, [refresh]);
-  return { state, events, history, range, setRange, socketConnected, error, setError, command, sendCommand, simulate };
+  }, [refresh, source, range]);
+  function inRange(point: Reading) {
+    const windowMs = rangeRef.current === '24h' ? 86400000 : rangeRef.current === '1h' ? 3600000 : 900000;
+    return Date.parse(point.timestamp) >= Date.now() - windowMs;
+  }
+  useEffect(() => {
+    const next = new URL(location.href); next.searchParams.set('source', source); window.history.replaceState(null, '', next);
+  }, [source]);
+  useEffect(() => {
+    if (source !== 'demo') return;
+    const model = demo.current || new BrowserDemo(); demo.current = model;
+    function update() { model.tick(); setState(model.state()); setHistory([...model.readings.filter(inRange)]); setEvents([...model.events]); setSocketConnected(true); }
+    update(); const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  }, [source, range]);
+  useEffect(() => {
+    if (source !== 'cloud') return;
+    let disposed = false, fetching = false;
+    const controller = new AbortController();
+    async function load() {
+      if (fetching) return; fetching = true;
+      try {
+        const response = await fetch(`/api/cloud?range=${range}`, { signal: controller.signal });
+        if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) throw new Error('Hosted cloud API unavailable. Deploy the complete repository, including its api/cloud.js function.');
+        const data: CloudView = await response.json();
+        if (disposed) return;
+        if (!['unconfigured', 'empty', 'available', 'error'].includes(data.status)) throw new Error('The cloud service returned an invalid response.');
+        setCloudView(data); setHistory(data.history); setEvents(data.events);
+        setState({ mode: 'hardware', connected: false, brokerConnected: false,
+          lastSeen: data.latest?.timestamp ?? null,
+          telemetry: data.latest ? { ...data.latest, uptime: data.uptime ?? 0, sequence: data.sequence ?? 0 } : null,
+          thresholds: data.thresholds ?? { current: 0, vibration: 0 }, pendingCommands: [],
+          cloud: { configured: data.configured, lastUpload: data.latest?.timestamp ?? null, error: data.error } });
+        setError(data.error); setSocketConnected(false);
+      } catch (cause) { if (!disposed) setError((cause as Error).message); }
+      finally { fetching = false; }
+    }
+    load(); const timer = setInterval(load, 20000);
+    return () => { disposed = true; controller.abort(); clearInterval(timer); };
+  }, [source, range]);
+  async function exportData() {
+    const exportGeneration = generation.current;
+    try {
+      let text: string;
+      if (source === 'local') {
+        const response = await fetch(`/api/export?range=${range}`);
+        if (!response.ok) throw new Error('Export unavailable while the local backend is disconnected.');
+        text = await response.text();
+      } else text = ['timestamp,current_a,vibration_g,motor,fault,data_source', ...history.map(point =>
+        [point.timestamp, point.current, point.vibration, point.motor, point.fault ?? '', source === 'demo' ? 'simulated-browser' : 'thingspeak-channel'].join(','))].join('\r\n');
+      if (exportGeneration !== generation.current) return;
+      const href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+      const anchor = document.createElement('a'); anchor.href = href; anchor.download = `machine-01-${source}-${range}.csv`; anchor.click();
+      setTimeout(() => URL.revokeObjectURL(href), 1000);
+    } catch (cause) { setError((cause as Error).message); }
+  }
+  return { source, setSource, cloudView, exportData, state, events, history, range, setRange, socketConnected, error, setError, command, sendCommand, simulate };
 }

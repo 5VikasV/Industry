@@ -9,6 +9,7 @@ import mqtt from 'mqtt';
 import { WebSocketServer, WebSocket } from 'ws';
 import { Store, RANGES, validThresholds } from './store.js';
 import { Simulator } from './simulator.js';
+import { createCloudView, handleCloudRequest } from './cloud-view.js';
 
 const STALE_MS = 5000;
 const SCENARIOS = new Set(['normal', 'vibration', 'overcurrent', 'disconnect', 'reconnect', 'sensor']);
@@ -66,9 +67,15 @@ export async function createSystem(options = {}) {
   let brokerServer;
   let mqttUrl = options.mqttUrl ?? process.env.MQTT_URL;
   const cloudKey = options.cloudKey ?? process.env.THINGSPEAK_WRITE_KEY ?? '';
-  const cloud = { configured: !!cloudKey && mode === 'hardware', lastUpload: null, error: null };
+  const configuredChannel = String(options.channelId ?? process.env.THINGSPEAK_CHANNEL_ID ?? '').trim();
+  if (configuredChannel && !/^[1-9]\d{0,15}$/.test(configuredChannel)) throw new Error('THINGSPEAK_CHANNEL_ID must be a positive numeric channel ID');
+  const savedCloud = store.setting('cloud', {});
+  const sameChannel = !configuredChannel || String(savedCloud.channelId) === configuredChannel;
+  const cloud = { configured: !!cloudKey && mode === 'hardware', lastUpload: sameChannel ? savedCloud.lastUpload ?? null : null,
+    error: sameChannel ? savedCloud.error ?? null : null, lastEntryId: sameChannel ? savedCloud.lastEntryId ?? null : null,
+    channelId: configuredChannel || savedCloud.channelId || null, verified: sameChannel && savedCloud.verified === true };
   let uploadInFlight = false;
-  let lastAttempt = 0;
+  let lastAttempt = Number(savedCloud.lastAttempt) || 0;
   let lastStoredReading = 0;
   const cloudFetch = options.fetch ?? globalThis.fetch;
   const app = express();
@@ -230,6 +237,8 @@ export async function createSystem(options = {}) {
     next();
   });
   app.use(express.json({ limit: '8kb' }));
+  const readCloud = createCloudView({ env: options.cloudEnv ?? process.env, fetch: cloudFetch });
+  app.all('/api/cloud', (req, res) => handleCloudRequest(req, res, readCloud));
   app.get('/api/state', (_req, res) => res.json(snapshot()));
   app.get('/api/history', (req, res) => {
     const range = req.query.range ?? '15m';
@@ -314,21 +323,37 @@ export async function createSystem(options = {}) {
   }, 30_000));
 
   async function uploadCloud() {
-    if (!cloud.configured || !connected() || !telemetry || uploadInFlight || Date.now() - lastAttempt < 20_000) return;
+    if (closing || !cloud.configured || !connected() || !telemetry || uploadInFlight || Date.now() - lastAttempt < 20_000) return;
     uploadInFlight = true; lastAttempt = Date.now();
+    store.setSetting('cloud', { ...cloud, lastAttempt });
     const fields = new URLSearchParams({ api_key: cloudKey, field1: String(telemetry.current), field2: String(telemetry.vibration),
-      field3: telemetry.fault ? '1' : '0', field4: telemetry.motor === 'running' ? '1' : '0' });
+      field3: telemetry.fault ? '1' : '0', field4: telemetry.motor === 'running' ? '1' : '0', field5: String(telemetry.uptime),
+      field6: String(thresholds.current), field7: String(thresholds.vibration), field8: String(telemetry.sequence),
+      status: JSON.stringify({ schema: 'fieldwork-v1', source: 'hardware-mqtt', fault: telemetry.fault, observedAt: lastSeen }) });
     try {
-      const response = await cloudFetch('https://api.thingspeak.com/update', {
+      const response = await cloudFetch('https://api.thingspeak.com/update.json', {
         method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: fields.toString(), signal: AbortSignal.timeout(8000),
       });
-      const body = await response.text();
-      if (!response.ok || !/^\d+$/.test(body.trim()) || Number(body.trim()) < 1) throw new Error('ThingSpeak rejected the update. Check the write key and channel limits.');
-      cloud.lastUpload = new Date().toISOString(); cloud.error = null;
+      const body = await response.json();
+      if (closing) return;
+      const acceptedAt = typeof body?.created_at === 'string' ? Date.parse(body.created_at) : NaN;
+      if (!response.ok || !Number.isSafeInteger(body?.entry_id) || body.entry_id < 1
+        || !Number.isSafeInteger(body?.channel_id) || body.channel_id < 1
+        || !Number.isFinite(acceptedAt) || acceptedAt < Date.UTC(2020, 0, 1) || acceptedAt > Date.now() + 60_000
+        || (configuredChannel && configuredChannel !== String(body.channel_id))) throw new Error('ThingSpeak did not return a valid receipt.');
+      cloud.lastUpload = new Date(acceptedAt).toISOString(); cloud.error = null;
+      cloud.lastEntryId = body.entry_id; cloud.channelId = String(body.channel_id); cloud.verified = true;
+      event('cloud_upload', `ThingSpeak accepted entry ${body.entry_id}.`, { channelId: cloud.channelId, entryId: body.entry_id, acceptedAt: cloud.lastUpload });
     } catch (error) {
+      if (closing) return;
       // Do not expose keys, request URLs or raw upstream responses to the browser.
-      cloud.error = error.name === 'TimeoutError' ? 'Cloud upload timed out.' : 'Cloud upload failed. Check connectivity and ThingSpeak settings.';
-    } finally { uploadInFlight = false; if (!closing) state(); }
+      const message = error.name === 'TimeoutError' ? 'Cloud upload timed out.' : 'Cloud upload failed. Check connectivity and ThingSpeak settings.';
+      if (cloud.error !== message) event('cloud_error', message);
+      cloud.error = message;
+    } finally {
+      uploadInFlight = false;
+      if (!closing) { store.setSetting('cloud', { ...cloud, lastAttempt }); state(); }
+    }
   }
   intervals.push(setInterval(uploadCloud, options.cloudIntervalMs ?? 1000));
 

@@ -219,7 +219,11 @@ bool readAcceleration(float (&accel)[3]) {
   if (Wire.endTransmission(false) != 0) return false;
   if (Wire.requestFrom(MPU_ADDRESS, uint8_t(6)) != 6) return false;
   for (uint8_t i = 0; i < 3; ++i) {
-    const int16_t raw = int16_t((uint16_t(Wire.read()) << 8) | Wire.read());
+    // Each read advances the I2C receive buffer. Evaluate them separately:
+    // the operands of bitwise OR do not guarantee left-to-right execution.
+    const uint8_t highByte = Wire.read();
+    const uint8_t lowByte = Wire.read();
+    const int16_t raw = int16_t((uint16_t(highByte) << 8) | lowByte);
     if (raw >= 32700 || raw <= -32700) return false;  // Clipped measurement.
     accel[i] = raw / 16384.0f;
   }
@@ -345,17 +349,26 @@ void handleControl(JsonDocument& doc, bool retained) {
   const String id = doc["id"] | "";
   if (!id.length() || id.length() > 100) return;
   if (retained) { publishAck(id, false, "Retained commands are prohibited"); return; }
-  for (const auto& cached : ackCache) {
-    if (cached.id == id) { publishAck(id, cached.ok, cached.error, false); return; }
-  }
   const String action = doc["action"] | "";
   // A stop is always safe, including while the clock is not synchronized.
+  // Reassert OFF even for a duplicate stop: a newer start may have occurred
+  // after the original stop, so replaying only its success ACK is unsafe.
   if (action == "stop") {
     setMotor(false);
+    for (const auto& cached : ackCache) {
+      if (cached.id == id && cached.ok) {
+        publishState();
+        publishAck(id, true, "", false);
+        return;
+      }
+    }
     enqueueEvent("motor_stopped", "Motor stopped by operator");
     publishState();
     publishAck(id, true);
     return;
+  }
+  for (const auto& cached : ackCache) {
+    if (cached.id == id) { publishAck(id, cached.ok, cached.error, false); return; }
   }
   const uint64_t now = epochMillis();
   const uint64_t expiry = doc["expiresAt"] | uint64_t(0);

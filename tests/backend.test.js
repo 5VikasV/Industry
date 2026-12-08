@@ -148,7 +148,7 @@ test('hardware MQTT supports local clock sync, fresh-data controls, timeout and 
   const uploads = [];
   const { system, post, get } = await fixture(t, { mode: 'hardware', staleMs: 600, commandTimeoutMs: 350,
     cloudKey: 'test-key-not-returned-in-api', cloudIntervalMs: 60_000,
-    fetch: async (url, options) => { uploads.push({ url, ...options }); return { ok: true, text: async () => '1' }; } });
+    fetch: async (url, options) => { uploads.push({ url, ...options }); return { ok: true, json: async () => ({ entry_id: 1, channel_id: 123, created_at: new Date().toISOString() }) }; } });
   assert.equal((await post('/api/commands', { action: 'start' })).status, 409);
   assert.equal((await post('/api/simulator', { scenario: 'normal' })).status, 409);
   const device = mqtt.connect(system.mqttUrl, { username: 'machine', password: 'local-demo-change-me', clientId: 'test-hardware', clean: true });
@@ -172,7 +172,7 @@ test('hardware MQTT supports local clock sync, fresh-data controls, timeout and 
   assert.equal(JSON.stringify(await get('/api/state')).includes('test-key-not-returned'), false);
   await system.uploadCloud(); await system.uploadCloud();
   assert.equal(uploads.length, 1); assert.match(uploads[0].body, /field1=0.41/);
-  assert.equal(uploads[0].url, 'https://api.thingspeak.com/update');
+  assert.equal(uploads[0].url, 'https://api.thingspeak.com/update.json');
   assert.ok(system.snapshot().cloud.lastUpload);
   const command = await post('/api/commands', { action: 'start' });
   assert.equal(command.status, 202);
